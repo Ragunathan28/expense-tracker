@@ -1,2 +1,5 @@
 streamlit
 matplotlib
+langchain
+langchain-community
+chromadb

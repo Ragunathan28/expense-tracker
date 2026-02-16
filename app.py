@@ -2,6 +2,7 @@ import streamlit as st
 import hashlib
 from expense_tracker import ExpenseManager, Expense
 from database import Database
+from rag_assistant import ExpenseRAG
 
 # Initialize database
 db = Database()
@@ -158,6 +159,51 @@ else:
                     else:
                         st.success(f"{pct:.0f}%")
 
-# Footer
-st.markdown("---")
-st.caption("Built with ❤️ using Python + Streamlit")
+from rag_assistant import ExpenseRAG
+
+# Initialize RAG (only when needed to save memory)
+if 'rag' not in st.session_state:
+    st.session_state.rag = None
+
+# AI Assistant Tab
+st.header("🤖 AI Financial Assistant (Powered by Ollama)")
+
+# Check Ollama status
+col1, col2 = st.columns([3, 1])
+with col1:
+    user_question = st.text_input(
+        "Ask anything about your finances:",
+        placeholder="Why did I spend so much on food last month?"
+    )
+
+with col2:
+    if st.button("🔄 Refresh AI Data"):
+        if st.session_state.rag:
+            st.session_state.rag.refresh_data()
+            st.success("Data refreshed!")
+
+# Initialize RAG button
+if st.session_state.rag is None:
+    if st.button("🚀 Start AI Assistant"):
+        with st.spinner("Loading AI model... (this may take a minute)"):
+            try:
+                st.session_state.rag = ExpenseRAG()
+                st.success("AI Assistant ready!")
+            except Exception as e:
+                st.error(f"Failed to start AI. Is Ollama running? Error: {e}")
+
+# Ask question
+if user_question and st.session_state.rag:
+    with st.spinner("AI is analyzing your data..."):
+        result = st.session_state.rag.ask(user_question)
+        
+        st.markdown("### 💡 Answer")
+        st.write(result["answer"])
+        
+        if result["sources"]:
+            with st.expander("📊 Data Used"):
+                for i, source in enumerate(result["sources"], 1):
+                    st.text(f"{i}. {source}")
+
+elif user_question:
+    st.warning("Please start the AI Assistant first!")
