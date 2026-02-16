@@ -9,38 +9,40 @@ from datetime import datetime
 from expense_tracker import ExpenseManager, Expense
 from database import Database
 import os
+import requests
 class ExpenseRAG:
     def __init__(self, db_path="expenses.db"):
         self.db_path = db_path
+        self.available = False
+        self.qa_chain = None
+        self.message = ""
         
-        # Check if running locally or cloud
-        self.is_local = os.path.exists("/.dockerenv") == False  # Simple check
+        # Check if Ollama is running
+        if not self._check_ollama():
+            self.message = "Ollama is not running. Please run 'ollama serve' in terminal."
+            return
         
-        if self.is_local:
-            try:
-                self._init_ollama()
-                self.available = True
-            except:
-                self.available = False
-        else:
-            self.available = False
-            self.message = "AI Assistant requires local Ollama (not available on cloud)"
+        try:
+            self._init_ollama()
+            self.available = True
+            self.message = "AI Assistant ready!"
+        except Exception as e:
+            self.message = f"Failed to initialize AI: {str(e)}"
+    
+    def _check_ollama(self):
+        """Check if Ollama server is running"""
+        try:
+            response = requests.get("http://localhost:11434", timeout=5)
+            return response.status_code == 200
+        except:
+            return False
     
     def _init_ollama(self):
         """Initialize Ollama components"""
-        from langchain_community.llms import Ollama
-        from langchain_community.embeddings import OllamaEmbeddings
-        
         self.llm = Ollama(model="llama3.2")
         self.embeddings = OllamaEmbeddings(model="llama3.2")
-        # ... rest of initialization
-    
-    def ask(self, question):
-        if not self.available:
-            return {
-                "answer": f"🤖 AI Assistant unavailable: {getattr(self, 'message', 'Ollama not running')}\n\nTo use AI:\n1. Install Ollama: ollama.com\n2. Run: ollama serve\n3. Run app locally: streamlit run app.py",
-                "sources": []
-            }
+        self.vectorstore = self._build_vectorstore()
+        self.qa_chain = self._create_chain()
     
     def _get_all_expense_text(self):
         """Convert expenses to text for embedding"""
@@ -65,17 +67,14 @@ class ExpenseRAG:
         documents = self._get_all_expense_text()
         
         if not documents:
-            # Empty dummy document
             documents = ["No expenses yet"]
         
-        # Split into chunks (not needed for short texts, but good practice)
         text_splitter = CharacterTextSplitter(
             chunk_size=200,
             chunk_overlap=0
         )
         texts = text_splitter.create_documents(documents)
         
-        # Create vector store
         vectorstore = Chroma.from_documents(
             documents=texts,
             embedding=self.embeddings,
@@ -110,7 +109,7 @@ class ExpenseRAG:
             llm=self.llm,
             chain_type="stuff",
             retriever=self.vectorstore.as_retriever(
-                search_kwargs={"k": 5}  # Top 5 relevant expenses
+                search_kwargs={"k": 5}
             ),
             return_source_documents=True,
             chain_type_kwargs={"prompt": PROMPT}
@@ -120,6 +119,12 @@ class ExpenseRAG:
     
     def ask(self, question):
         """Ask question about expenses"""
+        if not self.available or self.qa_chain is None:
+            return {
+                "answer": f"🤖 AI Assistant unavailable: {self.message}\n\nTo use AI:\n1. Install Ollama: https://ollama.com\n2. Open terminal and run: ollama serve\n3. Keep it running\n4. Refresh this page",
+                "sources": []
+            }
+        
         try:
             result = self.qa_chain.invoke({"query": question})
             
@@ -132,25 +137,37 @@ class ExpenseRAG:
             }
         except Exception as e:
             return {
-                "answer": f"Error: {str(e)}. Make sure Ollama is running!",
+                "answer": f"Error during query: {str(e)}",
                 "sources": []
             }
     
     def refresh_data(self):
         """Reload expenses if new data added"""
-        self.vectorstore = self._build_vectorstore()
-        self.qa_chain = self._create_chain()
+        if not self.available:
+            return False
+        
+        try:
+            self.vectorstore = self._build_vectorstore()
+            self.qa_chain = self._create_chain()
+            return True
+        except Exception as e:
+            self.message = f"Failed to refresh: {str(e)}"
+            return False
 
 
 # Simple test
 if __name__ == "__main__":
     rag = ExpenseRAG()
+    print(f"Status: {rag.message}")
+    print(f"Available: {rag.available}")
     
-    while True:
-        q = input("\nAsk about your expenses (or 'quit'): ")
-        if q.lower() == 'quit':
-            break
-        
-        result = rag.ask(q)
-        print(f"\n🤖 AI: {result['answer']}")
-        print(f"\n📊 Based on: {result['sources'][:2]}")  # Show top 2 sources
+    if rag.available:
+        while True:
+            q = input("\nAsk about your expenses (or 'quit'): ")
+            if q.lower() == 'quit':
+                break
+            
+            result = rag.ask(q)
+            print(f"\n🤖 AI: {result['answer']}")
+    else:
+        print("Please start Ollama first: ollama serve")
